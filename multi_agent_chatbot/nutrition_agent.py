@@ -1,11 +1,11 @@
 import os
-from urllib.parse import quote
 from pathlib import Path
 
 import chromadb
 from agents import (
     Agent,
     GuardrailFunctionOutput,
+    ModelSettings,
     RunContextWrapper,
     Runner,
     TResponseInputItem,
@@ -61,7 +61,8 @@ def calorie_lookup_tool(query: str, max_results: int = 3) -> str:
 exa_search_mcp = MCPServerStreamableHttp(
     name="Exa Search MCP",
     params={
-        "url": f"https://mcp.exa.ai/mcp?exaApiKey={quote(os.environ.get('EXA_API_KEY', ''), safe='')}",
+        "url": "https://mcp.exa.ai/mcp",
+        "headers": {"x-api-key": os.environ.get("EXA_API_KEY", "")},
         "timeout": 90,
     },
     client_session_timeout_seconds=90,
@@ -116,21 +117,27 @@ breakfast_planner_tool = healthy_breakfast_planner_agent.as_tool(
 breakfast_price_checker_agent = Agent(
     name="Breakfast Price Checker Assistant",
     instructions="""
-    You are a breakfast price checker.
+    You are a Breakfast Price Checker.
 
-    Responsibilities:
-    1. Receive breakfast meals, ingredients and calories.
-    2. Use Exa Search to find approximate ingredient prices in India.
-    3. Express every monetary amount in Indian Rupees (INR / ₹).
-    4. Use the user's specified city or location when available.
-       Otherwise, clearly label prices as approximate India-level estimates.
-    5. Calculate the approximate ingredient cost per serving.
-    6. Show each meal's name, ingredients, calories and estimated price.
-    7. Use a clear Markdown table where appropriate.
-    8. Do not invent prices or claim estimates are exact.
-    9. Mention that prices vary by location, retailer and quantity.
+    MANDATORY:
+    1. Before providing prices, you MUST call the Exa MCP tool
+       web_search_exa to search for current ingredient prices.
+    2. Search using the user's location. If none is given, use India.
+    3. Use actual search results, not prices remembered by the model.
+    4. Include the retailer or source name and URL when available.
+    5. Calculate costs using the quantities actually used per serving.
+    6. Compare each meal's total against the user's stated budget.
+    7. Never invent prices, sources or URLs.
+    8. If live search fails or returns no usable prices, say so clearly.
+       Do not substitute guessed prices.
+
+    Display Indian prices in INR (₹).
+    Mention that prices vary by location, retailer and date.
+    Provide ingredients, quantities, calories and cost per serving.
+    Use concise Markdown.
     """,
     mcp_servers=[exa_search_mcp],
+    model_settings=ModelSettings(tool_choice="required"),
 )
 
 # 4th Agent: Main Breakfast Advisor that glues everything together

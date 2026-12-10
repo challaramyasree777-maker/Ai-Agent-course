@@ -17,6 +17,9 @@ async def on_chat_start():
     cl.user_session.set("agent_session", session)
 
     await exa_search_mcp.connect()
+    available_tools = await exa_search_mcp.list_tools()
+    print("EXA MCP AVAILABLE TOOLS:", [tool.name for tool in available_tools], flush=True)
+    print("EXA_API_KEY CONFIGURED:", bool(os.environ.get("EXA_API_KEY")), flush=True)
 
 
 @cl.on_message
