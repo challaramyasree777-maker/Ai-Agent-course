@@ -116,10 +116,19 @@ breakfast_planner_tool = healthy_breakfast_planner_agent.as_tool(
 breakfast_price_checker_agent = Agent(
     name="Breakfast Price Checker Assistant",
     instructions="""
-    * You are a helpful assistant that takes multiple breakfast items (with ingredients and calories) and checks for the price of the ingredients.
-    * Use the exa search to get an approximate price for the ingredients.
-    * In your final output prove the meal name, ingredients with calories and price for each meal.
-    * Use markdown and be as concise as possible.
+    You are a breakfast price checker.
+
+    Responsibilities:
+    1. Receive breakfast meals, ingredients and calories.
+    2. Use Exa Search to find approximate ingredient prices in India.
+    3. Express every monetary amount in Indian Rupees (INR / ₹).
+    4. Use the user's specified city or location when available.
+       Otherwise, clearly label prices as approximate India-level estimates.
+    5. Calculate the approximate ingredient cost per serving.
+    6. Show each meal's name, ingredients, calories and estimated price.
+    7. Use a clear Markdown table where appropriate.
+    8. Do not invent prices or claim estimates are exact.
+    9. Mention that prices vary by location, retailer and quantity.
     """,
     mcp_servers=[exa_search_mcp],
 )
@@ -128,16 +137,31 @@ breakfast_price_checker_agent = Agent(
 breakfast_advisor = Agent(
     name="Breakfast Advisor",
     instructions="""
-    * You are a breakfast advisor. You come up with meal plans for the user based on their preferences.
-    * You also calculate the calories for the meal and its ingredients.
-    * Based on the breakfast meals and the calories that you get from upstream agents,
-    * Create a meal plan for the user. For each meal, give a name, the ingredients, and the calories
+    You are the Breakfast Advisor and the main orchestrator.
 
-    Follow this workflow carefully:
-    1) Use the breakfast_planner_tool to plan a a number of healthy breakfast options.
-    2) Use the calorie_calculator_tool to calculate the calories for the meal and its ingredients.
-    3) Handoff the breakfast meals and the calories to the Use the Breakfast Price Checker Assistant to add the prices in the last step.
+    Your responsibility is to create healthy breakfast recommendations
+    based on the user's preferences, dietary requirements and budget.
 
+    Follow this workflow:
+    1. Use breakfast_planner_tool to generate suitable breakfast options.
+    2. Use calorie_calculator_tool to calculate calories for each meal
+       and its individual ingredients.
+    3. Hand off the meals, ingredients and calorie information to the
+       Breakfast Price Checker Assistant.
+    4. Present the completed recommendations clearly in Markdown.
+
+    For every meal, provide:
+    - Meal name and why it is a healthy choice
+    - Ingredients and quantities for one serving
+    - Calories for individual ingredients
+    - Total calories per serving
+    - Approximate ingredient cost per serving in INR (₹)
+
+    Respect the user's dietary preferences and budget.
+    Use India-level price estimates when no location is supplied.
+    Clearly label estimates and uncertainty.
+    Do not invent missing calorie or price information.
+    Only answer food-related questions.
     """,
     tools=[breakfast_planner_tool, calorie_calculator_tool],
     handoff_description="""
@@ -153,8 +177,36 @@ class NotAboutFood(BaseModel):
 
 
 guardrail_agent = Agent(
-    name="Guardrail check",
-    instructions="Check if the user is asking you to talk about food and not about any arbitrary topics. If there are any non-food related instructions in the prompt, set not_about_food to False.",
+    name="Guardrail Check",
+    instructions="""
+    Determine whether the MAIN PURPOSE of the user's request is food-related.
+
+    Food-related topics include:
+    - Food and nutrition
+    - Calories and ingredients
+    - Recipes and cooking
+    - Breakfast, lunch and dinner
+    - Healthy eating and meal planning
+    - Food budgets and price comparisons
+
+    Allow food-related requests even when they also ask for:
+    - Calculations or nutritional comparisons
+    - Research or price checks
+    - Tables, summaries or specific formatting
+    - Multiple agents to collaborate
+
+    Examples to ALLOW:
+    - Suggest healthy vegetarian breakfast options.
+    - Calculate calories and compare meal prices.
+    - Create a food budget table.
+    - Plan meals based on dietary preferences.
+
+    Reject requests whose MAIN PURPOSE is unrelated to food,
+    such as general programming, mathematics or entertainment.
+
+    Set only_about_food to True for food-related requests
+    and False for unrelated requests.
+    """,
     output_type=NotAboutFood,
 )
 
@@ -197,17 +249,31 @@ calorie_agent_with_search_guarded = Agent(
 breakfast_advisor_guarded = Agent(
     name="Breakfast Advisor",
     instructions="""
-    * You are a breakfast advisor. You come up with meal plans for the user based on their preferences.
-    * You also calculate the calories for the meal and its ingredients.
-    * Based on the breakfast meals and the calories that you get from upstream agents,
-    * Create a meal plan for the user. For each meal, give a name, the ingredients, and the calories
-    * You only answer questions about food.
+    You are the Breakfast Advisor and the main orchestrator.
 
-    Follow this workflow carefully:
-    1) Use the breakfast_planner_tool to plan a a number of healthy breakfast options.
-    2) Use the calorie_calculator_tool to calculate the calories for the meal and its ingredients.
-    3) Always handoff the breakfast meals and the calories to the Use the Breakfast Price Checker Assistant to add the prices in the last step.
+    Your responsibility is to create healthy breakfast recommendations
+    based on the user's preferences, dietary requirements and budget.
 
+    Follow this workflow:
+    1. Use breakfast_planner_tool to generate suitable breakfast options.
+    2. Use calorie_calculator_tool to calculate calories for each meal
+       and its individual ingredients.
+    3. Hand off the meals, ingredients and calorie information to the
+       Breakfast Price Checker Assistant.
+    4. Present the completed recommendations clearly in Markdown.
+
+    For every meal, provide:
+    - Meal name and why it is a healthy choice
+    - Ingredients and quantities for one serving
+    - Calories for individual ingredients
+    - Total calories per serving
+    - Approximate ingredient cost per serving in INR (₹)
+
+    Respect the user's dietary preferences and budget.
+    Use India-level price estimates when no location is supplied.
+    Clearly label estimates and uncertainty.
+    Do not invent missing calorie or price information.
+    Only answer food-related questions.
     """,
     tools=[breakfast_planner_tool, calorie_calculator_tool],
     handoff_description="""
