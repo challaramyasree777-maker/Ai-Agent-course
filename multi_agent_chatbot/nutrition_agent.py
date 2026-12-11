@@ -1,5 +1,6 @@
 import os
 from pathlib import Path
+from typing import Any
 
 import chromadb
 from agents import (
@@ -14,6 +15,19 @@ from agents import (
 )
 from agents.mcp import MCPServerStreamableHttp
 from pydantic import BaseModel
+
+if __package__:
+    from .mlflow_tracking import (
+        record_agent_invocation,
+        record_calorie_lookup,
+        record_tool_invocation,
+    )
+else:
+    from mlflow_tracking import (
+        record_agent_invocation,
+        record_calorie_lookup,
+        record_tool_invocation,
+    )
 
 # This is the same code as in the rag.ipynb notebook
 
@@ -36,6 +50,7 @@ def calorie_lookup_tool(query: str, max_results: int = 3) -> str:
         A string containing the nutrition information.
     """
 
+    record_calorie_lookup()
     results = nutrition_db.query(query_texts=[query], n_results=max_results)
 
     if not results["documents"][0]:
@@ -58,7 +73,15 @@ def calorie_lookup_tool(query: str, max_results: int = 3) -> str:
 
 # EXA Search MCP setup
 # Increased EXA timeout from 30 to 90 seconds since EXA can take longer than 30 seconds to respond when under heavy load
-exa_search_mcp = MCPServerStreamableHttp(
+class TrackedExaMCPServer(MCPServerStreamableHttp):
+    async def call_tool(
+        self, tool_name: str, arguments: dict[str, Any] | None
+    ) -> Any:
+        record_tool_invocation(tool_name)
+        return await super().call_tool(tool_name, arguments)
+
+
+exa_search_mcp = TrackedExaMCPServer(
     name="Exa Search MCP",
     params={
         "url": "https://mcp.exa.ai/mcp",
@@ -222,6 +245,7 @@ guardrail_agent = Agent(
 async def food_topic_guardrail(
     ctx: RunContextWrapper[None], agent: Agent, input: str | list[TResponseInputItem]
 ) -> GuardrailFunctionOutput:
+    record_agent_invocation(guardrail_agent.name)
     result = await Runner.run(guardrail_agent, input, context=ctx.context)
 
     return GuardrailFunctionOutput(

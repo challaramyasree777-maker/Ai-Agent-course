@@ -1,5 +1,6 @@
 .env
 .env.local
+mlruns/
 *.log
 *.pyc
 .DS_Store
@@ -21,3 +22,4 @@ build/
 
 /Dockerfile
 .chainlit/translations/
+**/.chainlit/translations/
