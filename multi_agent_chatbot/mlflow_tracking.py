@@ -38,6 +38,9 @@ class RequestTelemetry:
     exa_search_calls: int = 0
     exa_fetch_calls: int = 0
     calorie_lookup_calls: int = 0
+    chroma_relevant_results: int = 0
+    chroma_partial_results: int = 0
+    chroma_misses: int = 0
     rag_used: bool = False
     exa_search_invoked: bool = False
     guardrail_rejected: bool = False
@@ -65,6 +68,16 @@ class RequestTelemetry:
         self.tool_calls += 1
         self.calorie_lookup_calls += 1
         self.rag_used = True
+
+    def record_chroma_result(
+        self, *, relevant: bool, partial: bool = False
+    ) -> None:
+        if not relevant:
+            self.chroma_misses += 1
+        elif partial:
+            self.chroma_partial_results += 1
+        else:
+            self.chroma_relevant_results += 1
 
     def complete(self) -> None:
         self.execution_time_seconds = max(
@@ -110,6 +123,14 @@ def record_calorie_lookup() -> None:
     telemetry = current_request_telemetry()
     if telemetry is not None:
         telemetry.record_calorie_lookup()
+
+
+def record_chroma_result(
+    *, relevant: bool, partial: bool = False
+) -> None:
+    telemetry = current_request_telemetry()
+    if telemetry is not None:
+        telemetry.record_chroma_result(relevant=relevant, partial=partial)
 
 
 def record_guardrail_validation_error() -> None:
@@ -262,6 +283,13 @@ def _log_chat_request(
             "exa_search_calls": float(telemetry.exa_search_calls),
             "exa_fetch_calls": float(telemetry.exa_fetch_calls),
             "calorie_lookup_calls": float(telemetry.calorie_lookup_calls),
+            "chroma_relevant_results": float(
+                telemetry.chroma_relevant_results
+            ),
+            "chroma_partial_results": float(
+                telemetry.chroma_partial_results
+            ),
+            "chroma_misses": float(telemetry.chroma_misses),
             "request_success": float(execution_status == "success"),
             "guardrail_rejected": float(telemetry.guardrail_rejected),
         }
@@ -280,6 +308,11 @@ def _log_chat_request(
                 "exa_search_calls": telemetry.exa_search_calls,
                 "exa_fetch_calls": telemetry.exa_fetch_calls,
                 "calorie_lookup_calls": telemetry.calorie_lookup_calls,
+                "chroma_relevant_results": (
+                    telemetry.chroma_relevant_results
+                ),
+                "chroma_partial_results": telemetry.chroma_partial_results,
+                "chroma_misses": telemetry.chroma_misses,
                 "rag_used": telemetry.rag_used,
                 "exa_search_invoked": telemetry.exa_search_invoked,
             },

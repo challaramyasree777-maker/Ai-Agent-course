@@ -21,6 +21,7 @@ from openai.types.responses import (
     ResponseFunctionToolCall,
     ResponseTextDeltaEvent,
 )
+from pydantic import ValidationError
 from agents import WebSearchTool
 
 APP_DIRECTORY = Path(__file__).resolve().parents[1] / "multi_agent_chatbot"
@@ -625,20 +626,35 @@ class ArchitectureIntegrationTests(unittest.IsolatedAsyncioTestCase):
                 "calories_per_100g": 89.0,
                 "serving_info": "100g",
                 "protein_g_per_100g": 1.1,
+                "carbohydrates_per_100g": 22.8,
+                "fat_per_100g": 0.3,
             }]],
         }
+        telemetry = RequestTelemetry("nutrition_calculation", False)
+        token = set_current_request_telemetry(telemetry)
+        chroma_query = Mock(return_value=fake_results)
         with patch.object(
             nutrition_agent.nutrition_db,
             "query",
-            return_value=fake_results,
+            chroma_query,
         ):
-            result = await nutrition_agent.calorie_lookup_tool.on_invoke_tool(
-                SimpleNamespace(),
-                json.dumps({"query": "banana", "max_results": 3}),
-            )
+            try:
+                result = await nutrition_agent.calorie_lookup_tool.on_invoke_tool(
+                    SimpleNamespace(),
+                    json.dumps({"query": "banana", "max_results": 3}),
+                )
+            finally:
+                reset_current_request_telemetry(token)
+        chroma_query.assert_called_once_with(query_texts=["banana"], n_results=3)
         self.assertIn("ChromaDB nutrition evidence", result)
         self.assertIn("Banana", result)
         self.assertIn("89", result)
+        self.assertIn("protein 1.1 g per 100g", result)
+        self.assertIn("carbohydrates 22.8 g per 100g", result)
+        self.assertIn("fat 0.3 g per 100g", result)
+        self.assertEqual(telemetry.calorie_lookup_calls, 1)
+        self.assertEqual(telemetry.chroma_relevant_results, 1)
+        self.assertEqual(telemetry.chroma_partial_results, 0)
 
     async def test_rag_irrelevant_result_requests_exa_fallback(self) -> None:
         fake_results = {
@@ -650,17 +666,83 @@ class ArchitectureIntegrationTests(unittest.IsolatedAsyncioTestCase):
                 "serving_info": "100g",
             }]],
         }
+        telemetry = RequestTelemetry("nutrition_calculation", False)
+        token = set_current_request_telemetry(telemetry)
         with patch.object(
             nutrition_agent.nutrition_db,
             "query",
             return_value=fake_results,
         ):
-            result = await nutrition_agent.calorie_lookup_tool.on_invoke_tool(
-                SimpleNamespace(),
-                json.dumps({"query": "dragon fruit", "max_results": 3}),
-            )
+            try:
+                result = await nutrition_agent.calorie_lookup_tool.on_invoke_tool(
+                    SimpleNamespace(),
+                    json.dumps({"query": "dragon fruit", "max_results": 3}),
+                )
+            finally:
+                reset_current_request_telemetry(token)
         self.assertIn("No sufficiently relevant result", result)
         self.assertIn("Exa MCP fallback", result)
+        self.assertEqual(telemetry.chroma_misses, 1)
+
+    async def test_partial_chroma_macro_result_requests_only_missing_facts(self) -> None:
+        fake_results = {
+            "documents": [["Food: Paneer\nNutrition facts"]],
+            "metadatas": [[{
+                "food_item": "paneer",
+                "food_category": "dairy",
+                "calories_per_100g": 265.0,
+                "serving_info": "100g",
+                "protein_per_100g": 18.3,
+            }]],
+        }
+        telemetry = RequestTelemetry("nutrition_calculation", False)
+        token = set_current_request_telemetry(telemetry)
+        with patch.object(
+            nutrition_agent.nutrition_db,
+            "query",
+            return_value=fake_results,
+        ):
+            try:
+                result = await nutrition_agent.calorie_lookup_tool.on_invoke_tool(
+                    SimpleNamespace(),
+                    json.dumps({"query": "paneer protein", "max_results": 3}),
+                )
+            finally:
+                reset_current_request_telemetry(token)
+        self.assertIn("ChromaDB partial nutrition evidence", result)
+        self.assertIn(
+            "missing nutrient data: carbohydrates, fat",
+            result,
+        )
+        self.assertIn(
+            "use Exa MCP only for the missing facts",
+            result,
+        )
+        self.assertEqual(telemetry.chroma_partial_results, 1)
+
+    async def test_live_chroma_collection_finds_known_food_and_misses_fonio(
+        self,
+    ) -> None:
+        telemetry = RequestTelemetry("nutrition_calculation", False)
+        token = set_current_request_telemetry(telemetry)
+        try:
+            banana = await nutrition_agent.calorie_lookup_tool.on_invoke_tool(
+                SimpleNamespace(),
+                json.dumps({"query": "banana", "max_results": 3}),
+            )
+            fonio = await nutrition_agent.calorie_lookup_tool.on_invoke_tool(
+                SimpleNamespace(),
+                json.dumps({"query": "fonio", "max_results": 3}),
+            )
+        finally:
+            reset_current_request_telemetry(token)
+        self.assertIn("Banana", banana)
+        self.assertIn("ChromaDB partial nutrition evidence", banana)
+        self.assertIn("ChromaDB:", fonio)
+        self.assertNotIn("nutrition evidence:", fonio)
+        self.assertEqual(telemetry.calorie_lookup_calls, 2)
+        self.assertEqual(telemetry.chroma_partial_results, 1)
+        self.assertEqual(telemetry.chroma_misses, 1)
 
     async def test_nutrition_calculation_uses_supplied_values(self) -> None:
         payload = {
@@ -691,11 +773,192 @@ class ArchitectureIntegrationTests(unittest.IsolatedAsyncioTestCase):
         )
         self.assertIn("283.5 kcal", result)
         self.assertIn("9.5 g protein", result)
+        self.assertIn("56.0 g carbohydrates", result)
+        self.assertIn("3.8 g fat", result)
         self.assertIn("TOTAL:", result)
+
+    async def test_paneer_moong_macros_and_optional_oil_are_summed_separately(
+        self,
+    ) -> None:
+        ingredients = [
+            {
+                "name": "dry moong dal",
+                "quantity_g": 60,
+                "calories_per_100g": 347,
+                "protein_g_per_100g": 23.9,
+                "carbohydrates_g_per_100g": 62.6,
+                "fat_g_per_100g": 1.2,
+            },
+            {
+                "name": "paneer",
+                "quantity_g": 100,
+                "calories_per_100g": 265,
+                "protein_g_per_100g": 18.3,
+                "carbohydrates_g_per_100g": 1.2,
+                "fat_g_per_100g": 24.9,
+            },
+        ]
+        tool = nutrition_agent.calculate_nutrition
+        base = await tool.on_invoke_tool(
+            SimpleNamespace(),
+            json.dumps({"items": ingredients, "minimum_protein_g": 20}),
+        )
+        with_oil = await tool.on_invoke_tool(
+            SimpleNamespace(),
+            json.dumps({
+                "items": ingredients + [{
+                    "name": "oil",
+                    "quantity_g": 5,
+                    "calories_per_100g": 884,
+                    "protein_g_per_100g": 0,
+                    "carbohydrates_g_per_100g": 0,
+                    "fat_g_per_100g": 100,
+                }],
+                "minimum_protein_g": 20,
+            }),
+        )
+        self.assertIn("473.2 kcal", base)
+        self.assertIn("32.6 g protein", base)
+        self.assertIn("38.8 g carbohydrates", base)
+        self.assertIn("25.6 g fat", base)
+        self.assertIn("PROTEIN TARGET (20 g): met", base)
+        self.assertIn("517.4 kcal", with_oil)
+        self.assertIn("32.6 g protein", with_oil)
+        self.assertIn("38.8 g carbohydrates", with_oil)
+        self.assertIn("30.6 g fat", with_oil)
+        self.assertIn("PROTEIN TARGET (20 g): met", with_oil)
+
+    def test_nutrition_ingredients_require_all_macro_values(self) -> None:
+        with self.assertRaises(ValidationError):
+            nutrition_agent.NutritionIngredient(
+                name="sprouted moong",
+                quantity_g=150,
+                calories_per_100g=30,
+            )
+
+    async def test_besan_carbohydrates_use_per_100g_quantity_basis(
+        self,
+    ) -> None:
+        result = await nutrition_agent.calculate_nutrition.on_invoke_tool(
+            SimpleNamespace(),
+            json.dumps({
+                "items": [{
+                    "name": "besan (chickpea flour)",
+                    "quantity_g": 60,
+                    "calories_per_100g": 387,
+                    "protein_g_per_100g": 22.4,
+                    "carbohydrates_g_per_100g": 57.8,
+                    "fat_g_per_100g": 6.7,
+                }],
+            }),
+        )
+        self.assertIn("34.7 g carbohydrates", result)
+        self.assertIn("13.4 g protein", result)
+        self.assertIn("4.0 g fat", result)
+
+    async def test_sprouted_moong_does_not_meet_20g_protein_target(
+        self,
+    ) -> None:
+        result = await nutrition_agent.calculate_nutrition.on_invoke_tool(
+            SimpleNamespace(),
+            json.dumps({
+                "items": [{
+                    "name": "sprouted moong",
+                    "quantity_g": 150,
+                    "calories_per_100g": 30,
+                    "protein_g_per_100g": 3.04,
+                    "carbohydrates_g_per_100g": 5.94,
+                    "fat_g_per_100g": 0.18,
+                }],
+                "minimum_protein_g": 20,
+            }),
+        )
+        self.assertIn("4.6 g protein", result)
+        self.assertIn("PROTEIN TARGET (20 g): not met", result)
+
+    async def test_serving_cost_uses_verified_pack_and_serving_quantities(
+        self,
+    ) -> None:
+        result = await nutrition_agent.calculate_serving_cost.on_invoke_tool(
+            SimpleNamespace(),
+            json.dumps({
+                "items": [{
+                    "ingredient": "yogurt",
+                    "product_brand": "Example brand",
+                    "pack_quantity": 225,
+                    "pack_unit": "g",
+                    "listed_price_inr": 250,
+                    "serving_quantity": 100,
+                    "serving_unit": "g",
+                    "source_url": "https://shop.example/products/yogurt",
+                }],
+            }),
+        )
+        self.assertIn("225 g pack at ₹250.00", result)
+        self.assertIn("₹111.11 per serving", result)
+        self.assertIn("https://shop.example/products/yogurt", result)
+        self.assertRegex(result, r"Prices checked: \d{4}-\d{2}-\d{2}")
+
+    async def test_serving_cost_rejects_bad_quantity_or_source_url(
+        self,
+    ) -> None:
+        async def calculate(serving_quantity: float, source_url: str) -> str:
+            return await nutrition_agent.calculate_serving_cost.on_invoke_tool(
+                SimpleNamespace(),
+                json.dumps({
+                    "items": [{
+                        "ingredient": "yogurt",
+                        "product_brand": "Example brand",
+                        "pack_quantity": 100,
+                        "pack_unit": "g",
+                        "listed_price_inr": 250,
+                        "serving_quantity": serving_quantity,
+                        "serving_unit": "g",
+                        "source_url": source_url,
+                    }],
+                }),
+            )
+
+        bad_quantity = await calculate(225, "https://shop.example/yogurt")
+        bad_url = await calculate(50, "https://")
+        self.assertIn("quantities and prices must be valid", bad_quantity)
+        self.assertIn("usable source URL is required", bad_url)
+
+    async def test_serving_cost_converts_units_and_rejects_mixed_dimensions(
+        self,
+    ) -> None:
+        async def calculate(pack_unit: str, serving_unit: str) -> str:
+            return await nutrition_agent.calculate_serving_cost.on_invoke_tool(
+                SimpleNamespace(),
+                json.dumps({
+                    "items": [{
+                        "ingredient": "oil",
+                        "product_brand": "Example brand",
+                        "pack_quantity": 1,
+                        "pack_unit": pack_unit,
+                        "listed_price_inr": 200,
+                        "serving_quantity": 100,
+                        "serving_unit": serving_unit,
+                        "source_url": "https://shop.example/products/oil",
+                    }],
+                }),
+            )
+
+        converted = await calculate("kg", "g")
+        incompatible = await calculate("g", "ml")
+        self.assertIn("₹20.00 per serving", converted)
+        self.assertIn(
+            "pack and serving units must be compatible",
+            incompatible,
+        )
 
     def test_price_checker_uses_web_search_not_exa(self) -> None:
         tools = nutrition_agent.breakfast_price_checker_agent.tools
         self.assertTrue(any(isinstance(tool, WebSearchTool) for tool in tools))
+        self.assertIn(
+            "calculate_serving_cost",
+            {getattr(tool, "name", "") for tool in tools},
+        )
         self.assertEqual(
             len(nutrition_agent.breakfast_price_checker_agent.mcp_servers),
             0,
@@ -758,10 +1021,13 @@ class ExaMcpTrackingTests(unittest.IsolatedAsyncioTestCase):
         telemetry = RequestTelemetry("food_pricing", True)
         token = set_current_request_telemetry(telemetry)
         try:
-            with patch.object(
-                MCPServerStreamableHttp,
-                "call_tool",
-                new=AsyncMock(return_value=None),
+            with (
+                patch.object(
+                    MCPServerStreamableHttp,
+                    "call_tool",
+                    new=AsyncMock(return_value=None),
+                ),
+                self.assertLogs("nutrition_agent", level="INFO") as logs,
             ):
                 await nutrition_agent.exa_search_mcp.call_tool(
                     "web_search_exa", {}
@@ -774,6 +1040,14 @@ class ExaMcpTrackingTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(telemetry.exa_search_calls, 1)
             self.assertEqual(telemetry.exa_fetch_calls, 1)
             self.assertTrue(telemetry.exa_search_invoked)
+            self.assertIn(
+                "Exa MCP tool invocation started: web_search_exa",
+                "\n".join(logs.output),
+            )
+            self.assertIn(
+                "Exa MCP tool invocation completed: web_search_exa",
+                "\n".join(logs.output),
+            )
         finally:
             reset_current_request_telemetry(token)
 

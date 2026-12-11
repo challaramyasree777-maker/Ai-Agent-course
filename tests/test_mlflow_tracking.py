@@ -47,6 +47,8 @@ class MlflowTrackingTests(unittest.TestCase):
             telemetry.record_tool_call("breakfast-planner")
             telemetry.record_tool_call("web_search_exa")
             telemetry.record_calorie_lookup()
+            telemetry.record_chroma_result(relevant=True, partial=True)
+            telemetry.record_chroma_result(relevant=False)
             telemetry.complete()
 
             run_id = log_chat_request(
@@ -64,6 +66,8 @@ class MlflowTrackingTests(unittest.TestCase):
             self.assertEqual(run.data.metrics["tool_calls"], 3.0)
             self.assertEqual(run.data.metrics["exa_search_calls"], 1.0)
             self.assertEqual(run.data.metrics["calorie_lookup_calls"], 1.0)
+            self.assertEqual(run.data.metrics["chroma_partial_results"], 1.0)
+            self.assertEqual(run.data.metrics["chroma_misses"], 1.0)
             self.assertEqual(run.data.params["budget_supplied"], "true")
             artifact_path = client.list_artifacts(run_id)[0].path
             artifact_root = Path(unquote(urlparse(run.info.artifact_uri).path))
@@ -73,6 +77,11 @@ class MlflowTrackingTests(unittest.TestCase):
             self.assertNotIn(prompt_secret, serialized)
             self.assertEqual(summary["execution_status"], "success")
             self.assertNotIn("prompt", summary)
+            self.assertEqual(
+                summary["tool_usage"]["chroma_partial_results"],
+                1,
+            )
+            self.assertEqual(summary["tool_usage"]["chroma_misses"], 1)
 
     def test_concurrent_requests_create_isolated_runs(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
