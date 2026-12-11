@@ -12,12 +12,8 @@ from agents import InputGuardrailTripwireTriggered, Runner, SQLiteSession
 from agents.run import AgentUpdatedStreamEvent, RunItemStreamEvent
 from nutrition_agent import (
     nutrition_agent,
-    reset_framework_guardrail_prevalidated,
     reset_guardrail_status_reporter,
-    set_framework_guardrail_prevalidated,
     set_guardrail_status_reporter,
-    validate_food_request,
-    validate_food_request_with_guardrail,
 )
 from openai.types.responses import ResponseTextDeltaEvent
 
@@ -70,7 +66,6 @@ async def on_message(message: cl.Message):
     execution_status = "failed"
     error_category = "request_error"
     guardrail_status_token = None
-    framework_guardrail_token = None
     guardrail_outcome = None
     guardrail_message = cl.Message(
         content="🛡 Input Guardrail: Checking request..."
@@ -99,56 +94,9 @@ async def on_message(message: cl.Message):
 
     try:
         await guardrail_message.send()
-        validation = validate_food_request(prompt)
-        if not isinstance(prompt, str) or not validation.accepted:
-            telemetry.guardrail_rejected = True
-            execution_status = "rejected"
-            error_category = "guardrail_rejection"
-            await show_guardrail_status(False)
-            await cl.Message(
-                content=(
-                    "Sorry, I can only help with breakfast, food, and "
-                    "nutrition questions."
-                )
-            ).send()
-            return
-
         guardrail_status_token = set_guardrail_status_reporter(
             show_guardrail_status
         )
-        try:
-            guardrail_result = await validate_food_request_with_guardrail(
-                prompt
-            )
-        except Exception as exc:
-            print(f"Guardrail validation error: {type(exc).__name__}")
-            telemetry.guardrail_validation_error = True
-            guardrail_result = None
-
-        if (
-            guardrail_result is None
-            or guardrail_result.tripwire_triggered
-        ):
-            execution_status = "rejected"
-            error_category = (
-                "guardrail_validation_error"
-                if telemetry.guardrail_validation_error
-                else "guardrail_rejection"
-            )
-            telemetry.guardrail_rejected = True
-            if guardrail_outcome is not False:
-                await show_guardrail_status(False)
-            await cl.Message(
-                content=(
-                    "Sorry, I can only help with breakfast, food, and "
-                    "nutrition questions."
-                )
-            ).send()
-            return
-
-        if guardrail_outcome is not True:
-            await show_guardrail_status(True)
-        framework_guardrail_token = set_framework_guardrail_prevalidated()
         session = cl.user_session.get("agent_session")
         if session is None:
             session = _create_chat_session()
@@ -257,6 +205,18 @@ async def on_message(message: cl.Message):
 
     except Exception as exc:
         print(f"Chat error: {type(exc).__name__}")
+        if telemetry.guardrail_validation_error and guardrail_outcome is None:
+            guardrail_message.content = (
+                "🛡 Input Guardrail: UNAVAILABLE\n"
+                "The request could not be checked. Please try again."
+            )
+            try:
+                await guardrail_message.update()
+            except Exception as status_exc:
+                print(
+                    "Guardrail status update error: "
+                    f"{type(status_exc).__name__}"
+                )
         await cl.Message(
             content=(
                 "I couldn't complete that request because a service or "
@@ -265,10 +225,6 @@ async def on_message(message: cl.Message):
         ).send()
 
     finally:
-        if framework_guardrail_token is not None:
-            reset_framework_guardrail_prevalidated(
-                framework_guardrail_token
-            )
         if guardrail_status_token is not None:
             reset_guardrail_status_reporter(guardrail_status_token)
         telemetry.complete()
