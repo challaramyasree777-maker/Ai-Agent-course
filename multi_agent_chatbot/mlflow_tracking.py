@@ -41,6 +41,7 @@ class RequestTelemetry:
     rag_used: bool = False
     exa_search_invoked: bool = False
     guardrail_rejected: bool = False
+    guardrail_validation_error: bool = False
     execution_time_seconds: float = 0.0
     initial_agent_update_pending: bool = True
 
@@ -111,8 +112,16 @@ def record_calorie_lookup() -> None:
         telemetry.record_calorie_lookup()
 
 
-def classify_request(prompt: str) -> str:
+def record_guardrail_validation_error() -> None:
+    telemetry = current_request_telemetry()
+    if telemetry is not None:
+        telemetry.guardrail_validation_error = True
+
+
+def classify_request(prompt: object) -> str:
     """Return a fixed category label without retaining the supplied prompt."""
+    if not isinstance(prompt, str):
+        return "invalid_input"
     normalized = prompt.casefold()
     if re.search(
         r"\b(price|prices|cost|costs|budget|cheap|afford)\b|₹",
@@ -132,7 +141,9 @@ def classify_request(prompt: str) -> str:
     return "food_general"
 
 
-def prompt_has_budget(prompt: str) -> bool:
+def prompt_has_budget(prompt: object) -> bool:
+    if not isinstance(prompt, str):
+        return False
     normalized = prompt.casefold()
     return bool(
         re.search(

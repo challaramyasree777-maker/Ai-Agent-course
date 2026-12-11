@@ -32,6 +32,8 @@ class MlflowTrackingTests(unittest.TestCase):
         self.assertTrue(prompt_has_budget("Keep the meal under my budget"))
         self.assertTrue(prompt_has_budget("Keep the meal under 200 rupees"))
         self.assertFalse(prompt_has_budget("Suggest a balanced breakfast"))
+        self.assertEqual(classify_request(None), "invalid_input")
+        self.assertFalse(prompt_has_budget(None))
 
     def test_tracking_records_sanitized_artifact(self) -> None:
         prompt_secret = "private prompt sentinel; keep breakfast under budget"

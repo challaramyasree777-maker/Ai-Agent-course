@@ -11,6 +11,20 @@
 **Certometer** - www.certometer.com
 **Harshit Choudhary** - https://www.linkedin.com/in/harshit9996/
 
+## Nutrition chatbot input guardrail
+
+Every Chainlit message is checked before the Breakfast Advisor starts. A
+deterministic scope check rejects malformed requests, known unrelated topics,
+mixed food/unrelated requests, and attempts to bypass the boundary. Requests
+that pass are checked by the structured Pydantic food-topic guardrail. The
+orchestrator starts only after both checks pass; its framework-level guardrail
+remains enabled and reuses the request-local validated result.
+
+The chat shows an `Input Guardrail: Checking request...` status followed by
+`PASSED` or `TRIGGERED`. A rejected request receives a short explanation and
+does not invoke a specialist agent or external tool. Guardrail validation
+failures are handled as rejections rather than allowing the request through.
+
 ## Nutrition multi-agent chatbot: MLflow tracking
 
 This repository's Chainlit nutrition chatbot is an agentic AI application with
