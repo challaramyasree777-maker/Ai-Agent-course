@@ -14,6 +14,7 @@ from agents import (
     RunContextWrapper,
     Runner,
     TResponseInputItem,
+    WebSearchTool,
     function_tool,
     input_guardrail,
 )
@@ -226,22 +227,118 @@ def calorie_lookup_tool(query: str, max_results: int = 3) -> str:
     record_calorie_lookup()
     results = nutrition_db.query(query_texts=[query], n_results=max_results)
 
-    if not results["documents"][0]:
-        return f"No nutrition information found for: {query}"
+    documents = results.get("documents", [[]])[0]
+    metadatas = results.get("metadatas", [[]])[0]
+    if not documents:
+        return f"ChromaDB: No nutrition information found for: {query}"
 
-    # Format results for the agent
+    query_words = set(re.findall(r"[a-z0-9]+", query.casefold()))
     formatted_results = []
-    for i, doc in enumerate(results["documents"][0]):
-        metadata = results["metadatas"][0][i]
-        food_item = metadata["food_item"].title()
-        calories = metadata["calories_per_100g"]
-        category = metadata["food_category"].title()
+    for i, document in enumerate(documents):
+        metadata = metadatas[i] if i < len(metadatas) else {}
+        food_item = str(metadata.get("food_item", "")).strip()
+        if not food_item:
+            continue
+        food_words = set(re.findall(r"[a-z0-9]+", food_item.casefold()))
+        keywords = set(re.findall(
+            r"[a-z0-9]+",
+            str(metadata.get("keywords", "")).casefold(),
+        ))
+        relevant = bool(query_words & (food_words | keywords))
+        if not relevant:
+            continue
 
-        formatted_results.append(
-            f"{food_item} ({category}): {calories} calories per 100g"
+        calories = metadata.get("calories_per_100g")
+        category = str(metadata.get("food_category", "unknown")).replace(
+            "_", " "
+        ).title()
+        details = [
+            f"{food_item.title()} ({category})",
+            f"calories {calories} kcal per 100g",
+        ]
+        for key, label in (
+            ("protein_per_100g", "protein"),
+            ("protein_g_per_100g", "protein"),
+            ("carbohydrates_per_100g", "carbohydrates"),
+            ("carbs_per_100g", "carbohydrates"),
+            ("fat_per_100g", "fat"),
+            ("fat_g_per_100g", "fat"),
+        ):
+            if metadata.get(key) is not None:
+                details.append(f"{label} {metadata[key]} g per 100g")
+                break
+        details.append(
+            f"quantity basis: {metadata.get('serving_info', '100g')}"
         )
+        formatted_results.append(" - " + "; ".join(details))
 
-    return "Nutrition Information:\n" + "\n".join(formatted_results)
+    if not formatted_results:
+        return (
+            f"ChromaDB: No sufficiently relevant result for: {query}. "
+            "Use Exa MCP fallback only if the required nutrition facts "
+            "cannot be obtained from another relevant ChromaDB result."
+        )
+    return "ChromaDB nutrition evidence:\n" + "\n".join(formatted_results)
+
+
+class NutritionIngredient(BaseModel):
+    name: str
+    quantity_g: float
+    calories_per_100g: float
+    protein_g_per_100g: float = 0.0
+    carbohydrates_g_per_100g: float = 0.0
+    fat_g_per_100g: float = 0.0
+
+
+@function_tool
+def calculate_nutrition(items: list[NutritionIngredient]) -> str:
+    """Calculate nutrition totals from per-100g values supplied for each ingredient.
+
+    The caller must use matching raw/cooked quantity bases and must not
+    double-count ingredients or additions.
+    """
+    if not items:
+        return "Calculation: No ingredients supplied."
+
+    totals = {
+        "calories": 0.0,
+        "protein": 0.0,
+        "carbohydrates": 0.0,
+        "fat": 0.0,
+    }
+    lines = ["Nutrition calculation:"]
+    for item in items:
+        if item.quantity_g < 0 or any(
+            value < 0
+            for value in (
+                item.calories_per_100g,
+                item.protein_g_per_100g,
+                item.carbohydrates_g_per_100g,
+                item.fat_g_per_100g,
+            )
+        ):
+            return f"Calculation error: negative values are invalid for {item.name}."
+        scale = item.quantity_g / 100.0
+        calories = item.calories_per_100g * scale
+        protein = item.protein_g_per_100g * scale
+        carbohydrates = item.carbohydrates_g_per_100g * scale
+        fat = item.fat_g_per_100g * scale
+        totals["calories"] += calories
+        totals["protein"] += protein
+        totals["carbohydrates"] += carbohydrates
+        totals["fat"] += fat
+        lines.append(
+            f"- {item.quantity_g:g} g {item.name}: "
+            f"{calories:.1f} kcal; {protein:.1f} g protein; "
+            f"{carbohydrates:.1f} g carbohydrates; {fat:.1f} g fat"
+        )
+    lines.append(
+        f"TOTAL: {totals['calories']:.1f} kcal; "
+        f"{totals['protein']:.1f} g protein; "
+        f"{totals['carbohydrates']:.1f} g carbohydrates; "
+        f"{totals['fat']:.1f} g fat"
+    )
+    return "\n".join(lines)
 
 
 # EXA Search MCP setup
@@ -273,17 +370,21 @@ calorie_agent_with_search = Agent(
     * You are a helpful nutrition assistant giving out calorie information.
     * You give concise answers.
     * You follow this workflow:
-        0) First, use the calorie_lookup_tool to get the calorie information of the ingredients. But only use the result if it's explicitly for the food requested in the query.
-        1) If you couldn't find the exact match for the food or you need to look up the ingredients, search the EXA web to figure out the exact ingredients of the meal.
-        Even if you have the calories in the web search response, you should still use the calorie_lookup_tool to get the calorie
-        information of the ingredients to make sure the information you provide is consistent.
-        2) Then, if necessary, use the calorie_lookup_tool to get the calorie information of the ingredients.
-    * Even if you know the recipe of the meal, always use Exa Search to find the exact recipe and ingredients.
-    * Once you know the ingredients, use the calorie_lookup_tool to get the calorie information of the individual ingredients.
+        0) Use calorie_lookup_tool first for every ingredient.
+        1) Use a retrieved fact only if its exact food name, quantity basis,
+           and units match the ingredient. Never use an irrelevant match.
+        2) Use calculate_nutrition for arithmetic. Keep raw/cooked bases and
+           serving quantities consistent and do not double-count additions.
+        3) Only if ChromaDB has no sufficiently relevant information, use Exa
+           MCP as a fallback for missing nutrition facts. Exa is not a
+           substitute for the Price Checker or for price research.
+        4) If Exa MCP is unavailable or also insufficient, clearly label
+           missing values and estimates. Never fabricate nutrition evidence.
+    * Clearly distinguish ChromaDB evidence, Exa evidence, and estimates.
     * If the query is about the meal, in your final output give a list of ingredients with their quantities and calories for a single serving. Also display the total calories.
     * Don't use the calorie_lookup_tool more than 10 times.
     """,
-    tools=[calorie_lookup_tool],
+    tools=[calorie_lookup_tool, calculate_nutrition],
     mcp_servers=[exa_search_mcp],
 )
 
@@ -316,8 +417,8 @@ breakfast_price_checker_agent = Agent(
     You are a Breakfast Price Checker.
 
     MANDATORY:
-    1. Before providing prices, you MUST call the Exa MCP tool
-       web_search_exa to search for current ingredient prices.
+    1. Before providing prices, you MUST use the OpenAI WebSearchTool
+       (web_search) to search for current ingredient prices.
     2. Search using the user's location. If none is given, use India.
     3. Use actual search results, not prices remembered by the model.
     4. Include the retailer or source name and URL when available.
@@ -332,7 +433,7 @@ breakfast_price_checker_agent = Agent(
     Provide ingredients, quantities, calories and cost per serving.
     Use concise Markdown.
     """,
-    mcp_servers=[exa_search_mcp],
+    tools=[WebSearchTool(search_context_size="high")],
     model_settings=ModelSettings(tool_choice="required"),
 )
 
@@ -480,18 +581,21 @@ calorie_agent_with_search_guarded = Agent(
     * You are a helpful nutrition assistant giving out calorie information.
     * You give concise answers.
     * You follow this workflow:
-        0) First, use the calorie_lookup_tool to get the calorie information of the ingredients. But only use the result if it's explicitly for the food requested in the query.
-        1) If you couldn't find the exact match for the food or you need to look up the ingredients, search the EXA web to figure out the exact ingredients of the meal.
-        Even if you have the calories in the web search response, you should still use the calorie_lookup_tool to get the calorie
-        information of the ingredients to make sure the information you provide is consistent.
-        2) Then, if necessary, use the calorie_lookup_tool to get the calorie information of the ingredients.
-    * Even if you know the recipe of the meal, always use Exa Search to find the exact recipe and ingredients.
-    * Once you know the ingredients, use the calorie_lookup_tool to get the calorie information of the individual ingredients.
+        0) Use calorie_lookup_tool first for every ingredient.
+        1) Use a retrieved fact only if its exact food name, quantity basis,
+           and units match the ingredient. Never use an irrelevant match.
+        2) Use calculate_nutrition for arithmetic and keep quantity bases
+           consistent; do not double-count ingredients or additions.
+        3) Use Exa MCP only if ChromaDB has no sufficiently relevant result.
+           Exa is a nutrition fallback, never a price-research substitute.
+        4) If Exa MCP is unavailable or insufficient, state the unavailable
+           values and estimated values clearly; never fabricate evidence.
+    * Clearly distinguish ChromaDB evidence, Exa evidence, and estimates.
     * If the query is about the meal, in your final output give a list of ingredients with their quantities and calories for a single serving. Also display the total calories.
     * Don't use the calorie_lookup_tool more than 10 times.
     * You only answer questions about food.
     """,
-    tools=[calorie_lookup_tool],
+    tools=[calorie_lookup_tool, calculate_nutrition],
     mcp_servers=[exa_search_mcp],
     input_guardrails=[food_topic_guardrail],
 )

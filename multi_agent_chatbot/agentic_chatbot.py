@@ -1,4 +1,6 @@
 import os
+import hmac
+from pathlib import Path
 
 import chainlit as cl
 import dotenv
@@ -9,7 +11,6 @@ dotenv.load_dotenv()
 from agents import InputGuardrailTripwireTriggered, Runner, SQLiteSession
 from agents.run import AgentUpdatedStreamEvent, RunItemStreamEvent
 from nutrition_agent import (
-    exa_search_mcp,
     nutrition_agent,
     reset_framework_guardrail_prevalidated,
     reset_guardrail_status_reporter,
@@ -30,15 +31,32 @@ from mlflow_tracking import (
 )
 
 
+def _create_chat_session() -> SQLiteSession:
+    """Create isolated persistent history for the current authenticated chat."""
+    thread_id = "unknown-thread"
+    user_identifier = "anonymous"
+    try:
+        chainlit_session = cl.context.session
+        thread_id = str(
+            getattr(chainlit_session, "thread_id", None)
+            or getattr(chainlit_session, "id", "unknown-thread")
+        )
+        user = getattr(chainlit_session, "user", None)
+        user_identifier = str(
+            getattr(user, "identifier", None) or "anonymous"
+        )
+    except Exception:
+        pass
+
+    session_id = f"{user_identifier}:{thread_id}"
+    db_path = Path(__file__).resolve().parent / "conversation_history.db"
+    return SQLiteSession(session_id=session_id, db_path=db_path)
+
+
 @cl.on_chat_start
 async def on_chat_start():
-    session = SQLiteSession("conversation_history")
+    session = _create_chat_session()
     cl.user_session.set("agent_session", session)
-
-    await exa_search_mcp.connect()
-    available_tools = await exa_search_mcp.list_tools()
-    print("EXA MCP AVAILABLE TOOLS:", [tool.name for tool in available_tools], flush=True)
-    print("EXA_API_KEY CONFIGURED:", bool(os.environ.get("EXA_API_KEY")), flush=True)
 
 
 @cl.on_message
@@ -132,6 +150,9 @@ async def on_message(message: cl.Message):
             await show_guardrail_status(True)
         framework_guardrail_token = set_framework_guardrail_prevalidated()
         session = cl.user_session.get("agent_session")
+        if session is None:
+            session = _create_chat_session()
+            cl.user_session.set("agent_session", session)
         result = Runner.run_streamed(
             nutrition_agent,
             prompt,
@@ -261,12 +282,16 @@ async def on_message(message: cl.Message):
 
 @cl.password_auth_callback
 def auth_callback(username: str, password: str):
-    if (username, password) == (
-        os.getenv("CHAINLIT_USERNAME"),
-        os.getenv("CHAINLIT_PASSWORD"),
+    configured_username = os.getenv("CHAINLIT_USERNAME")
+    configured_password = os.getenv("CHAINLIT_PASSWORD")
+    if (
+        configured_username
+        and configured_password
+        and hmac.compare_digest(username, configured_username)
+        and hmac.compare_digest(password, configured_password)
     ):
         return cl.User(
-            identifier="Student",
+            identifier=username,
             metadata={"role": "student", "provider": "credentials"},
         )
 

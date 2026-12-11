@@ -82,6 +82,52 @@ The app's MLflow logging runs in a worker thread after streaming; a missing
 package or unavailable tracking server is warned about but does not stop chat
 responses.
 
+## Breakfast multi-agent architecture
+
+The Chainlit application uses the existing agent-as-tool and handoff flow:
+
+- **Breakfast Advisor** is the main orchestrator and retains conversation
+  context through a per-user/per-chat SQLite session.
+- **Healthy Breakfast Planner** produces suitable vegetarian or dietary
+  breakfast options with realistic one-serving quantities.
+- **Calorie Calculator** uses the `calorie_lookup_tool` for ChromaDB nutrition
+  retrieval, `calculate_nutrition` for nutrition arithmetic, and Exa MCP only
+  when a relevant ChromaDB result is missing or insufficient.
+- **Breakfast Price Checker** uses the hosted OpenAI `WebSearchTool`
+  (`web_search`) for observed Bengaluru or India ingredient prices. It does
+  not use Exa MCP for price research.
+
+The Calorie Calculator does not treat an unrelated nearest-neighbour ChromaDB
+record as evidence. It labels ChromaDB facts, Exa fallback facts, and estimates
+separately. The Price Checker preserves source URLs and pack information and
+clearly distinguishes observed listings from guaranteed or estimated prices.
+
+Each authenticated Chainlit thread has an isolated SQLite session in
+`multi_agent_chatbot/conversation_history.db`. The database file is ignored by
+Git. Render's local filesystem is ephemeral; use a persistent volume or external
+SQLite storage if conversation history must survive deployment replacement.
+
+Chainlit password authentication is enabled only when both
+`CHAINLIT_USERNAME` and `CHAINLIT_PASSWORD` are configured. Missing credentials
+fail authentication rather than defaulting to an open login.
+
+## Running and testing
+
+The preserved Render/start command is:
+
+```bash
+cd multi_agent_chatbot
+chainlit run agentic_chatbot.py --port 10000 --host 0.0.0.0
+```
+
+Run the available automated tests from the repository root:
+
+```bash
+./.venv/bin/python -m unittest discover -s tests -v
+./.venv/bin/python -m compileall -q multi_agent_chatbot tests
+git diff --check
+```
+
 ### Evaluate ChromaDB retrieval
 
 Run the evaluation from the repository root. It opens the existing
