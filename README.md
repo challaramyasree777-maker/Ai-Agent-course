@@ -92,23 +92,15 @@ The Chainlit application uses the existing agent-as-tool and handoff flow:
   breakfast options with realistic one-serving quantities.
 - **Calorie Calculator** uses the `calorie_lookup_tool` for ChromaDB nutrition
   retrieval, `calculate_nutrition` for nutrition arithmetic, and Exa MCP only
-  when a relevant ChromaDB result is missing or insufficient. Chroma nutrition
-  facts that lack macro fields are explicitly marked partial; verified calorie,
-  protein, carbohydrate and fat values are summed separately. Protein targets
-  are checked against the calculated total before an option can be recommended.
+  when a relevant ChromaDB result is missing or insufficient.
 - **Breakfast Price Checker** uses the hosted OpenAI `WebSearchTool`
-  (`web_search`) for current ingredient listings. `calculate_serving_cost`
-  calculates the per-serving cost from a sourced pack size and listed price.
-  The response includes product/brand, pack size, serving quantity, source URL
-  and the date checked. It does not use Exa MCP for price research.
+  (`web_search`) for observed Bengaluru or India ingredient prices. It does
+  not use Exa MCP for price research.
 
 The Calorie Calculator does not treat an unrelated nearest-neighbour ChromaDB
 record as evidence. It labels ChromaDB facts, Exa fallback facts, and estimates
-separately. It records actual ChromaDB hits, partial results and misses in
-request telemetry; Exa MCP calls are logged by tool name and tracked in MLflow.
-The Price Checker preserves source URLs and pack information, rejects unusable
-source URLs and invalid serving quantities in its cost calculator, and clearly
-distinguishes observed listings from unverified estimates.
+separately. The Price Checker preserves source URLs and pack information and
+clearly distinguishes observed listings from guaranteed or estimated prices.
 
 Each authenticated Chainlit thread has an isolated SQLite session in
 `multi_agent_chatbot/conversation_history.db`. The database file is ignored by
