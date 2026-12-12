@@ -4,6 +4,10 @@
 *.pyc
 .DS_Store
 .claude
+.chainlit/
+mlflow.db*
+mlruns/
+travel_advisor/api_conversations.db
 
 # Node.js / npm
 node_modules/
