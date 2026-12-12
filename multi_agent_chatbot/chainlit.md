@@ -1,14 +1,6 @@
-# Welcome to Chainlit! 🚀🤖
+# Travel Advisor
 
-Hi there, Developer! 👋 We're excited to have you on board. Chainlit is a powerful tool designed to help you prototype, debug and share applications built on top of LLMs.
-
-## Useful Links 🔗
-
-- **Documentation:** Get started with our comprehensive [Chainlit Documentation](https://docs.chainlit.io) 📚
-- **Discord Community:** Join our friendly [Chainlit Discord](https://discord.gg/k73SQ3FyUh) to ask questions, share your projects, and connect with other developers! 💬
-
-We can't wait to see what you create with Chainlit! Happy coding! 💻😊
-
-## Welcome screen
-
-To modify the welcome screen, edit the `chainlit.md` file at the root of your project. If you do not want a welcome screen, just leave this file empty.
+Share your destination, trip length or dates, starting city, budget, and
+preferences. The Travel Advisor coordinates itinerary, destination research,
+budget, and transport/accommodation specialists. Current prices and
+availability are sourced when possible and otherwise labelled unverified.

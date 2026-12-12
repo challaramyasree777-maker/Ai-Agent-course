@@ -11,10 +11,10 @@
 **Certometer** - www.certometer.com
 **Harshit Choudhary** - https://www.linkedin.com/in/harshit9996/
 
-## Travel Advisor chatbot
+## Multi-agent Travel Advisor
 
-A separate Travel Advisor multi-agent chatbot is available in
-[`travel_advisor/`](./travel_advisor/README.md). It uses the OpenAI Agents SDK,
-Chainlit, optional Exa web research, and optional MLflow tracking. Set
-`OPENAI_API_KEY` to run agents and `EXA_API_KEY` to enable live web research.
-See the linked setup guide for launch commands and the MLflow UI.
+The multi-agent project now plans travel, with dedicated itinerary, destination
+research, budget, and transport/accommodation specialists. Run
+`bash multi_agent_chatbot/run_chatbot.sh` or follow the setup guide in
+[`travel_advisor/`](./travel_advisor/README.md). Set `OPENAI_API_KEY` to run
+agents and `EXA_API_KEY` to enable live web research.

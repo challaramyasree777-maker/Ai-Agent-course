@@ -1,6 +1,8 @@
 """Chainlit interface for the Travel Advisor multi-agent application."""
 
+import os
 import sys
+from hmac import compare_digest
 from pathlib import Path
 from uuid import uuid4
 
@@ -29,6 +31,23 @@ async def on_chat_start() -> None:
         "starting city, and travel preferences. I’ll coordinate itinerary, "
         "research, budget, and transport/stay specialists."
     ).send()
+
+
+@cl.password_auth_callback
+def auth_callback(username: str, password: str) -> cl.User | None:
+    expected_username = os.getenv("CHAINLIT_USERNAME", "")
+    expected_password = os.getenv("CHAINLIT_PASSWORD", "")
+    if (
+        expected_username
+        and expected_password
+        and compare_digest(username, expected_username)
+        and compare_digest(password, expected_password)
+    ):
+        return cl.User(
+            identifier="Student",
+            metadata={"role": "student", "provider": "credentials"},
+        )
+    return None
 
 
 @cl.on_message

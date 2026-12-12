@@ -32,6 +32,7 @@ from travel_advisor.service import (
 )
 from travel_advisor.tracking import TravelRunTracker
 from travel_advisor.api import app
+from travel_advisor.app import auth_callback
 
 
 class TravelAgentArchitectureTests(unittest.TestCase):
@@ -59,6 +60,18 @@ class TravelAgentArchitectureTests(unittest.TestCase):
 
     def test_exa_url_uses_encoded_query_parameter(self) -> None:
         self.assertIn("exaApiKey=test-key", build_exa_url("test-key"))
+
+    def test_password_auth_requires_configured_credentials(self) -> None:
+        with patch.dict(
+            os.environ,
+            {"CHAINLIT_USERNAME": "student", "CHAINLIT_PASSWORD": "safe-test"},
+        ):
+            user = auth_callback("student", "safe-test")
+            self.assertEqual(user.identifier, "Student")
+            self.assertIsNone(auth_callback("student", "incorrect"))
+
+        with patch.dict(os.environ, {}, clear=True):
+            self.assertIsNone(auth_callback("", ""))
 
 
 class TravelGuardrailTests(unittest.TestCase):

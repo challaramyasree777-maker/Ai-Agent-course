@@ -1,0 +1,1 @@
+"""Legacy launch path for the Travel Advisor multi-agent application."""

@@ -1,6 +1,6 @@
 # Travel Advisor
 
-This application is separate from the breakfast chatbot and uses the repository's
+This is the repository's Travel Advisor multi-agent application. It uses the
 OpenAI Agents SDK, Chainlit, and optional Exa MCP integration.
 
 ## Setup
@@ -27,6 +27,9 @@ cd travel_advisor
 chainlit run app.py --host 0.0.0.0 --port 8000
 ```
 
+For the legacy course launch command, run
+`bash multi_agent_chatbot/run_chatbot.sh` from the repository root.
+
 The Chainlit session retains conversation history using the Agents SDK
 `SQLiteSession`, with a unique session per Chainlit conversation. Structured
 trip details and the original request are retained across follow-ups, and the
@@ -34,6 +37,10 @@ same session is passed to every specialist and orchestrator run. Flexible dates
 are accepted; the chatbot asks only for missing essentials. Every complete
 itinerary request runs all four specialists, and agent/tool activity is shown
 in the conversation steps.
+
+Optional username/password authentication is enabled when
+`CHAINLIT_AUTH_SECRET`, `CHAINLIT_USERNAME`, and `CHAINLIT_PASSWORD` are
+configured.
 
 ## Run the optional FastAPI service
 
