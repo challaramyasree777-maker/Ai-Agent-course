@@ -55,15 +55,15 @@ jobs:
     - name: Check chatbot folder structure
       run: |
         su vscode -c '
-        echo "Checking chatbot folder contains only __init__.py and nutrition_agent.py..."
+        echo "Checking chatbot folder contains only __init__.py and travel_agent.py..."
         file_count=$(find ./chatbot -type f ! -name "__pycache__" | wc -l)
         if [ "$file_count" -ne 2 ]; then
-          echo "Error: chatbot folder must contain exactly 2 files: __init__.py and nutrition_agent.py"
+          echo "Error: chatbot folder must contain exactly 2 files: __init__.py and travel_agent.py"
           find ./chatbot -type f
           exit 1
         fi
-        if [ ! -f "./chatbot/__init__.py" ] || [ ! -f "./chatbot/nutrition_agent.py" ]; then
-          echo "Error: chatbot folder must contain __init__.py and nutrition_agent.py"
+        if [ ! -f "./chatbot/__init__.py" ] || [ ! -f "./chatbot/travel_agent.py" ]; then
+          echo "Error: chatbot folder must contain __init__.py and travel_agent.py"
           exit 1
         fi
         echo "✓ chatbot folder structure is correct"
@@ -78,8 +78,8 @@ jobs:
           echo "Error: chatbot/__init__.py does not match chatbot_complete/__init__.py"
           exit 1
         fi
-        if ! diff -q ./chatbot/nutrition_agent.py ./chatbot_complete/nutrition_agent.py; then
-          echo "Error: chatbot/nutrition_agent.py does not match chatbot_complete/nutrition_agent.py"
+        if ! diff -q ./chatbot/travel_agent.py ./chatbot_complete/travel_agent.py; then
+          echo "Error: chatbot/travel_agent.py does not match chatbot_complete/travel_agent.py"
           exit 1
         fi
         echo "✓ chatbot files match chatbot_complete versions"

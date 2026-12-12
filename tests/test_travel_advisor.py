@@ -3,6 +3,7 @@ import builtins
 import os
 import tempfile
 import unittest
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
@@ -33,9 +34,19 @@ from travel_advisor.service import (
 from travel_advisor.tracking import TravelRunTracker
 from travel_advisor.api import app
 from travel_advisor.app import auth_callback
+from chatbot.travel_agent import travel_agent as introductory_travel_agent
+from chatbot_complete.travel_agent import travel_agent as completed_travel_agent
+from rag_setup.create_travel_guide_database import (
+    create_travel_guide_text_database,
+)
 
 
 class TravelAgentArchitectureTests(unittest.TestCase):
+    def test_introductory_chatbot_agents_are_travel_agents(self) -> None:
+        for agent in (introductory_travel_agent, completed_travel_agent):
+            self.assertEqual(agent.name, "Travel Advisor")
+            self.assertEqual(len(agent.tools), 1)
+
     def test_specialists_are_registered_as_orchestrator_tools(self) -> None:
         specialists = (
             travel_planner_agent,
@@ -64,11 +75,11 @@ class TravelAgentArchitectureTests(unittest.TestCase):
     def test_password_auth_requires_configured_credentials(self) -> None:
         with patch.dict(
             os.environ,
-            {"CHAINLIT_USERNAME": "student", "CHAINLIT_PASSWORD": "safe-test"},
+            {"CHAINLIT_USERNAME": "élève", "CHAINLIT_PASSWORD": "clé-test"},
         ):
-            user = auth_callback("student", "safe-test")
+            user = auth_callback("élève", "clé-test")
             self.assertEqual(user.identifier, "Student")
-            self.assertIsNone(auth_callback("student", "incorrect"))
+            self.assertIsNone(auth_callback("élève", "incorrect"))
 
         with patch.dict(os.environ, {}, clear=True):
             self.assertIsNone(auth_callback("", ""))
@@ -177,6 +188,30 @@ class TravelConversationStateTests(unittest.TestCase):
         self.assertEqual(second.destination, "Goa")
         self.assertIsNone(second.starting_city)
         self.assertIsNone(second.budget_amount)
+
+
+class TravelGuideDatasetTests(unittest.TestCase):
+    def test_text_database_contains_source_labelled_travel_guides(self) -> None:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            csv_path = Path(temp_dir) / "guides.csv"
+            output_path = Path(temp_dir) / "guides.txt"
+            csv_path.write_text(
+                "id,destination,topic,guide,source_url\n"
+                "kyoto,Kyoto,planning,Check official visitor notices,"
+                "https://kyoto.travel/en/\n",
+                encoding="utf-8",
+            )
+
+            count = create_travel_guide_text_database(
+                str(csv_path),
+                str(output_path),
+            )
+
+            self.assertEqual(count, 1)
+            output = output_path.read_text(encoding="utf-8")
+            self.assertIn("Destination: Kyoto", output)
+            self.assertIn("https://kyoto.travel/en/", output)
+            self.assertIn("not current travel advice", output)
 
 
 class TravelServiceTests(unittest.TestCase):

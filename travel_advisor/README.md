@@ -42,6 +42,26 @@ Optional username/password authentication is enabled when
 `CHAINLIT_AUTH_SECRET`, `CHAINLIT_USERNAME`, and `CHAINLIT_PASSWORD` are
 configured.
 
+## Architecture
+
+```text
+Traveler
+  -> Chainlit UI or FastAPI
+  -> shared request service
+       -> travel-scope and trip-detail checks
+       -> itinerary planner
+       -> destination research (optional Exa MCP)
+       -> budget research
+       -> transport and accommodation research
+       -> Travel Advisor orchestrator
+  -> sourced plan, uncertainty labels, and budget comparison
+  -> SQLite conversation state; aggregate-only optional MLflow tracking
+```
+
+The four specialists are invoked for a complete planning request. The
+orchestrator combines their results, while the shared service persists
+conversation state and checks itinerary and budget completeness.
+
 ## Run the optional FastAPI service
 
 ```bash

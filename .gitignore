@@ -8,6 +8,8 @@
 mlflow.db*
 mlruns/
 travel_advisor/api_conversations.db
+chroma_travel/
+data/travel_guide_database.txt
 
 # Node.js / npm
 node_modules/

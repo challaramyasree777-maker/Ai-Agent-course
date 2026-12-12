@@ -1,11 +1,12 @@
 import chainlit as cl
 import dotenv
 import os
+from hmac import compare_digest
 
 from openai.types.responses import ResponseTextDeltaEvent
 
 from agents import Runner, SQLiteSession
-from nutrition_agent import nutrition_agent
+from travel_agent import travel_agent
 
 dotenv.load_dotenv()
 
@@ -20,7 +21,7 @@ async def on_chat_start():
 async def on_message(message: cl.Message):
     session = cl.user_session.get("agent_session")
 
-    result = Runner.run_streamed(nutrition_agent, message.content, session=session)
+    result = Runner.run_streamed(travel_agent, message.content, session=session)
 
     msg = cl.Message(content="")
     async for event in result.stream_events():
@@ -44,13 +45,22 @@ async def on_message(message: cl.Message):
 
 @cl.password_auth_callback
 def auth_callback(username: str, password: str):
-    if (username, password) == (
-        os.getenv("CHAINLIT_USERNAME"),
-        os.getenv("CHAINLIT_PASSWORD"),
+    expected_username = os.getenv("CHAINLIT_USERNAME", "")
+    expected_password = os.getenv("CHAINLIT_PASSWORD", "")
+    if (
+        expected_username
+        and expected_password
+        and compare_digest(
+            username.encode("utf-8"),
+            expected_username.encode("utf-8"),
+        )
+        and compare_digest(
+            password.encode("utf-8"),
+            expected_password.encode("utf-8"),
+        )
     ):
         return cl.User(
             identifier="Student",
             metadata={"role": "student", "provider": "credentials"},
         )
-    else:
-        return None
+    return None

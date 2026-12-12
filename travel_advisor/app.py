@@ -40,8 +40,14 @@ def auth_callback(username: str, password: str) -> cl.User | None:
     if (
         expected_username
         and expected_password
-        and compare_digest(username, expected_username)
-        and compare_digest(password, expected_password)
+        and compare_digest(
+            username.encode("utf-8"),
+            expected_username.encode("utf-8"),
+        )
+        and compare_digest(
+            password.encode("utf-8"),
+            expected_password.encode("utf-8"),
+        )
     ):
         return cl.User(
             identifier="Student",
